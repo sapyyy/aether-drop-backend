@@ -19,9 +19,10 @@ export async function cleanupExpiredDrops(req, res) {
     if (CRON_SECRET) {
       const authHeader = req.headers.authorization;
       const customCronHeader = req.headers['x-cron-secret'];
+      const querySecret = req.query?.secret;
       const token = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
 
-      const isAuthorized = token === CRON_SECRET || customCronHeader === CRON_SECRET;
+      const isAuthorized = token === CRON_SECRET || customCronHeader === CRON_SECRET || querySecret === CRON_SECRET;
       
       // Allow authenticated admin users to trigger cron manually
       const isAdminUser = req.user && req.user.role === 'admin';

@@ -247,4 +247,4 @@ $$\text{Retention Days} = \max\left(15,\, 30 - \left(\frac{\text{fileSizeInMB}}{
    - `MAX_STORAGE_LIMIT_BYTES`
    - `ADMIN_REGISTRATION_KEY`
 3. **Vercel Cron Automation**:
-   - The included [vercel.json](file:///c:/Users/ghosh/OneDrive/Desktop/Antigravity/server/vercel.json) schedules size-weighted cleanups every 6 hours (`"schedule": "0 */6 * * *"`).
+   - The included [vercel.json](file:///c:/Users/ghosh/OneDrive/Desktop/Antigravity/server/vercel.json) schedules size-weighted cleanups daily at midnight UTC (`"schedule": "0 0 * * *"`), fully compliant with Vercel's Hobby free tier limits. External schedulers like `cron-job.org` are supported for more frequent execution via `?secret=`.
