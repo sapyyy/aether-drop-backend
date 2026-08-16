@@ -3,7 +3,8 @@ import {
   createDrop, 
   getDropByPin, 
   getUserDrops, 
-  deleteDrop 
+  deleteDrop,
+  streamFileDownload
 } from '../controllers/dropController.js';
 import { requireAuth, optionalAuth } from '../middleware/auth.js';
 import { uploadLimiter, pinBruteForceLimiter, apiLimiter } from '../middleware/rateLimiter.js';
@@ -28,7 +29,13 @@ router.post(
   getDropByPin
 );
 
-// 3. User's Personal Drop History & Vault
+// 3. Binary Stream Download Endpoint
+router.get(
+  '/download/*',
+  streamFileDownload
+);
+
+// 4. User's Personal Drop History & Vault
 router.get(
   '/my-drops',
   apiLimiter,
@@ -36,7 +43,7 @@ router.get(
   getUserDrops
 );
 
-// 4. Delete / Purge User's Drop
+// 5. Delete / Purge User's Drop
 router.delete(
   '/:id',
   apiLimiter,

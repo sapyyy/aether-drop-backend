@@ -3,7 +3,12 @@ import { Drop } from '../models/Drop.js';
 import { User } from '../models/User.js';
 import { generateUniquePin } from '../utils/pinGenerator.js';
 import { calculateExpirationDate } from '../utils/retention.js';
-import { uploadBufferToB2, deleteObjectFromB2, batchDeleteObjectsFromB2 } from '../utils/s3Client.js';
+import { 
+  uploadBufferToB2, 
+  deleteObjectFromB2, 
+  batchDeleteObjectsFromB2,
+  getPresignedDownloadUrl
+} from '../utils/s3Client.js';
 
 /**
  * Create a new Drop (Files to Backblaze B2 or Text snippet to MongoDB)
@@ -228,6 +233,27 @@ export async function getDropByPin(req, res) {
       await drop.save();
     }
 
+    const mappedFiles = await Promise.all(drop.files.map(async f => {
+      let downloadUrl = f.url;
+      // If the file is stored in B2 and url is not a data URI, generate a presigned download URL
+      if (f.key && (!f.url || !f.url.startsWith('data:'))) {
+        try {
+          const presigned = await getPresignedDownloadUrl(f.key);
+          if (presigned) {
+            downloadUrl = presigned;
+          }
+        } catch (e) {
+          console.warn('Could not generate presigned URL for', f.key);
+        }
+      }
+      return {
+        originalName: f.originalName,
+        size: f.size,
+        mimeType: f.mimeType,
+        url: downloadUrl || `/api/drops/download/${encodeURIComponent(f.key)}`
+      };
+    }));
+
     return res.status(200).json({
       success: true,
       message: 'Payload decrypted successfully.',
@@ -238,12 +264,7 @@ export async function getDropByPin(req, res) {
         textTitle: drop.textTitle,
         textContent: drop.textContent,
         syntax: drop.syntax,
-        files: drop.files.map(f => ({
-          originalName: f.originalName,
-          size: f.size,
-          mimeType: f.mimeType,
-          url: f.url
-        })),
+        files: mappedFiles,
         totalSizeBytes: drop.totalSizeBytes,
         burnAfterRead: drop.burnAfterRead,
         expiresAt: drop.expiresAt,
@@ -255,6 +276,68 @@ export async function getDropByPin(req, res) {
     return res.status(500).json({
       success: false,
       message: 'Failed to retrieve payload.',
+      error: error.message
+    });
+  }
+}
+
+/**
+ * Stream binary file download directly from Backblaze B2 or in-memory fallback
+ */
+export async function streamFileDownload(req, res) {
+  try {
+    const rawKey = req.params.key || req.params[0];
+    if (!rawKey) {
+      return res.status(400).json({ success: false, message: 'File key parameter is required' });
+    }
+
+    const key = decodeURIComponent(rawKey);
+
+    // Find the active drop containing this file key
+    const drop = await Drop.findOne({ 'files.key': key, isDeleted: false });
+    if (!drop) {
+      return res.status(404).json({ success: false, message: 'File not found or payload has expired' });
+    }
+
+    const fileItem = drop.files.find(f => f.key === key);
+    if (!fileItem) {
+      return res.status(404).json({ success: false, message: 'File not found in drop record' });
+    }
+
+    // 1. If stored as base64 data URI
+    if (fileItem.url && fileItem.url.startsWith('data:')) {
+      const parts = fileItem.url.split(';base64,');
+      const contentType = parts[0].replace('data:', '') || fileItem.mimeType || 'application/octet-stream';
+      const buffer = Buffer.from(parts[1], 'base64');
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Content-Length', buffer.length);
+      res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileItem.originalName)}"`);
+      return res.end(buffer);
+    }
+
+    // 2. Fetch binary stream from Backblaze B2
+    const { GetObjectCommand } = await import('@aws-sdk/client-s3');
+    const { b2Client, b2BucketName } = await import('../config/b2.js');
+
+    const command = new GetObjectCommand({
+      Bucket: b2BucketName,
+      Key: key
+    });
+
+    const b2Response = await b2Client.send(command);
+    res.setHeader('Content-Type', fileItem.mimeType || b2Response.ContentType || 'application/octet-stream');
+    if (b2Response.ContentLength) {
+      res.setHeader('Content-Length', b2Response.ContentLength);
+    }
+    res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileItem.originalName)}"`);
+    return b2Response.Body.pipe(res);
+
+  } catch (error) {
+    console.error('Error streaming file download:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to download file stream.',
       error: error.message
     });
   }
